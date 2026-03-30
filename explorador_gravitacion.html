@@ -1,0 +1,423 @@
+
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: transparent; font-family: var(--font-sans, sans-serif); user-select: none; }
+
+#canvas { display: block; width: 100%; }
+
+.formula-panel {
+  margin-top: 0;
+  padding: 0 4px 16px;
+  min-height: 80px;
+}
+.formula-panel.hidden { display: none; }
+
+.panel-header {
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--color-text-tertiary);
+  margin-bottom: 10px;
+}
+
+.formula-cards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.fcard {
+  border-radius: 10px;
+  padding: 10px 14px;
+  border: 0.5px solid var(--color-border-secondary);
+  background: var(--color-background-secondary);
+  flex: 1 1 220px;
+  min-width: 200px;
+}
+.fcard-label {
+  font-size: 10px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin-bottom: 5px;
+}
+.fcard-formula {
+  font-size: 16px;
+  font-family: var(--font-serif, Georgia, serif);
+  font-weight: 500;
+  color: var(--color-text-primary);
+  margin-bottom: 5px;
+}
+.fcard-vars {
+  font-size: 11px;
+  color: var(--color-text-secondary);
+  line-height: 1.6;
+}
+.fcard-vars span {
+  font-family: var(--font-serif, Georgia, serif);
+  font-weight: 500;
+  color: var(--color-text-primary);
+}
+
+.hint {
+  text-align: center;
+  font-size: 12px;
+  color: var(--color-text-tertiary);
+  padding: 18px 0 4px;
+}
+</style>
+</head>
+<body>
+
+<svg id="canvas" viewBox="0 0 680 400" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+    <path d="M2 1L8 5L2 9" fill="none" stroke="context-stroke" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  </marker>
+</defs>
+<g id="edge-layer"></g>
+<g id="node-layer"></g>
+</svg>
+
+<div class="hint" id="hint">Toca un nodo destino para ver las fórmulas necesarias</div>
+<div class="formula-panel hidden" id="panel">
+  <div class="panel-header" id="panel-title"></div>
+  <div class="formula-cards" id="formula-cards"></div>
+</div>
+
+<script>
+const isDark = () => window.matchMedia('(prefers-color-scheme: dark)').matches;
+
+// ── THEME ──────────────────────────────────────────────────────────────────
+const COLORS = {
+  // node fill, node stroke, node text-title, node text-sub, card label color
+  G:   { fill:'#D3D1C7', stroke:'#888780', title:'#2C2C2A', sub:'#5F5E5A', accent:'#5F5E5A', label:'constante' },
+  R:   { fill:'#D3D1C7', stroke:'#888780', title:'#2C2C2A', sub:'#5F5E5A', accent:'#5F5E5A', label:'radio planeta' },
+  M:   { fill:'#FAC775', stroke:'#BA7517', title:'#412402', sub:'#633806', accent:'#BA7517', label:'masa central' },
+  r:   { fill:'#9FE1CB', stroke:'#0F6E56', title:'#04342C', sub:'#085041', accent:'#0F6E56', label:'radio orbital' },
+  m:   { fill:'#D3D1C7', stroke:'#888780', title:'#2C2C2A', sub:'#5F5E5A', accent:'#5F5E5A', label:'masa satélite' },
+  g:   { fill:'#F5C4B3', stroke:'#993C1D', title:'#4A1B0C', sub:'#712B13', accent:'#993C1D', label:'grav. superficial' },
+  F:   { fill:'#D3D1C7', stroke:'#888780', title:'#2C2C2A', sub:'#5F5E5A', accent:'#888780', label:'fuerza grav.' },
+  v:   { fill:'#9FE1CB', stroke:'#0F6E56', title:'#04342C', sub:'#085041', accent:'#0F6E56', label:'velocidad orbital' },
+  T:   { fill:'#CECBF6', stroke:'#534AB7', title:'#26215C', sub:'#3C3489', accent:'#534AB7', label:'periodo' },
+  E:   { fill:'#B5D4F4', stroke:'#185FA5', title:'#042C53', sub:'#0C447C', accent:'#185FA5', label:'energía total' },
+  Ep:  { fill:'#B5D4F4', stroke:'#185FA5', title:'#042C53', sub:'#0C447C', accent:'#185FA5', label:'E. potencial' },
+  Vesc:{ fill:'#FAC775', stroke:'#BA7517', title:'#412402', sub:'#633806', accent:'#BA7517', label:'v. de escape' },
+};
+
+// ── NODE POSITIONS ─────────────────────────────────────────────────────────
+// Row 1 (inputs): G, R, M, r, m
+// Row 2 (calculated): g, F, v, Vesc
+// Row 3: T, E, Ep
+const nodes = {
+  G:    { x:80,  y:70,  r:32, sym:'G',    sub:'cte.' },
+  R:    { x:170, y:70,  r:32, sym:'R',    sub:'radio ⊕' },
+  M:    { x:280, y:70,  r:32, sym:'M',    sub:'masa ★' },
+  r:    { x:380, y:70,  r:32, sym:'r',    sub:'radio orb.' },
+  m:    { x:480, y:70,  r:32, sym:'m',    sub:'masa sat.' },
+
+  g:    { x:100, y:200, r:36, sym:'g',    sub:'m/s²' },
+  F:    { x:240, y:200, r:36, sym:'F',    sub:'Newton' },
+  v:    { x:380, y:200, r:36, sym:'v',    sub:'m/s' },
+  Vesc: { x:520, y:200, r:36, sym:'Vₑₛ꜀', sub:'escape' },
+
+  T:    { x:160, y:340, r:36, sym:'T',    sub:'periodo' },
+  E:    { x:340, y:340, r:36, sym:'E',    sub:'mecánica' },
+  Ep:   { x:510, y:340, r:36, sym:'Eₚ',  sub:'potencial' },
+};
+
+// ── EDGES (from → to, color from target node color) ────────────────────────
+const edges = [
+  // → g
+  { from:'G', to:'g' }, { from:'M', to:'g' }, { from:'R', to:'g' },
+  // → F
+  { from:'G', to:'F' }, { from:'M', to:'F' }, { from:'m', to:'F' }, { from:'r', to:'F' },
+  // → v
+  { from:'G', to:'v' }, { from:'M', to:'v' }, { from:'r', to:'v' },
+  // → Vesc
+  { from:'G', to:'Vesc' }, { from:'M', to:'Vesc' }, { from:'R', to:'Vesc' },
+  // → T
+  { from:'v', to:'T' }, { from:'r', to:'T' },
+  // → E
+  { from:'G', to:'E' }, { from:'M', to:'E' }, { from:'m', to:'E' }, { from:'r', to:'E' },
+  // → Ep
+  { from:'G', to:'Ep' }, { from:'M', to:'Ep' }, { from:'m', to:'Ep' }, { from:'r', to:'Ep' },
+];
+
+// ── FORMULAS PER TARGET ────────────────────────────────────────────────────
+const formulas = {
+  g: [
+    {
+      label:'Gravedad superficial', color:'#993C1D',
+      formula:'g = G·M / R²',
+      vars:'<span>G</span> = 6,67·10⁻¹¹ N·m²/kg² &nbsp;|&nbsp; <span>M</span> masa del planeta &nbsp;|&nbsp; <span>R</span> radio del planeta'
+    }
+  ],
+  F: [
+    {
+      label:'Ley de gravitación universal', color:'#888780',
+      formula:'F = G·M·m / r²',
+      vars:'<span>G</span> constante &nbsp;|&nbsp; <span>M</span> masa central &nbsp;|&nbsp; <span>m</span> masa satélite &nbsp;|&nbsp; <span>r</span> distancia entre centros'
+    }
+  ],
+  v: [
+    {
+      label:'Condición de órbita', color:'#0F6E56',
+      formula:'G·M·m / r² = m·v² / r',
+      vars:'Igualar fuerza gravitatoria = fuerza centrípeta. La <span>m</span> se cancela.'
+    },
+    {
+      label:'Velocidad orbital', color:'#0F6E56',
+      formula:'v = √(G·M / r)',
+      vars:'<span>G</span> constante &nbsp;|&nbsp; <span>M</span> masa central &nbsp;|&nbsp; <span>r</span> radio orbital'
+    }
+  ],
+  Vesc: [
+    {
+      label:'Condición de escape (E = 0)', color:'#BA7517',
+      formula:'½·m·v² = G·M·m / R',
+      vars:'Energía cinética = energía potencial en módulo. La <span>m</span> se cancela.'
+    },
+    {
+      label:'Velocidad de escape', color:'#BA7517',
+      formula:'Vₑₛ꜀ = √(2·G·M / R)',
+      vars:'<span>G</span> constante &nbsp;|&nbsp; <span>M</span> masa central &nbsp;|&nbsp; <span>R</span> radio planeta &nbsp;— siempre √2 · v_orbital'
+    }
+  ],
+  T: [
+    {
+      label:'Periodo básico', color:'#534AB7',
+      formula:'T = 2π·r / v',
+      vars:'<span>r</span> radio orbital &nbsp;|&nbsp; <span>v</span> velocidad orbital (calcular antes)'
+    },
+    {
+      label:'Periodo directo desde r', color:'#534AB7',
+      formula:'T = 2π · √(r³ / G·M)',
+      vars:'Sale de sustituir v en T. Solo necesitas <span>r</span>, <span>G</span> y <span>M</span>.'
+    },
+    {
+      label:'3ª ley de Kepler (comparar órbitas)', color:'#534AB7',
+      formula:'T₁² / r₁³ = T₂² / r₂³',
+      vars:'Si conoces T y r de un cuerpo, sacas T o r del otro sin G ni M.'
+    }
+  ],
+  E: [
+    {
+      label:'Energía cinética en órbita', color:'#185FA5',
+      formula:'Eₖ = G·M·m / 2r',
+      vars:'Sale de ½mv² sustituyendo v² = GM/r.'
+    },
+    {
+      label:'Energía potencial', color:'#185FA5',
+      formula:'Eₚ = −G·M·m / r',
+      vars:'Siempre negativa. Referencia en r = ∞.'
+    },
+    {
+      label:'Energía total en órbita circular', color:'#185FA5',
+      formula:'E = Eₖ + Eₚ = −G·M·m / 2r',
+      vars:'<span>G</span> constante &nbsp;|&nbsp; <span>M</span> masa central &nbsp;|&nbsp; <span>m</span> masa satélite &nbsp;|&nbsp; <span>r</span> radio orbital &nbsp;— siempre negativa'
+    }
+  ],
+  Ep: [
+    {
+      label:'Energía potencial gravitatoria', color:'#185FA5',
+      formula:'Eₚ = −G·M·m / r',
+      vars:'<span>G</span> constante &nbsp;|&nbsp; <span>M</span> masa central &nbsp;|&nbsp; <span>m</span> masa satélite &nbsp;|&nbsp; <span>r</span> distancia entre centros &nbsp;— siempre negativa'
+    },
+    {
+      label:'Relación con energía total', color:'#185FA5',
+      formula:'Eₚ = 2·E &nbsp;&nbsp;→&nbsp;&nbsp; Eₖ = −E',
+      vars:'En órbita circular siempre se cumple: <span>Eₖ = −Eₚ/2</span>.'
+    }
+  ],
+};
+
+// ── TARGETS (nodes you can click) ─────────────────────────────────────────
+const targets = new Set(['g','F','v','Vesc','T','E','Ep']);
+
+// ── STATE ──────────────────────────────────────────────────────────────────
+let selected = null;
+
+// ── DRAW ───────────────────────────────────────────────────────────────────
+function edgeColor(toId) { return COLORS[toId]?.stroke || '#aaa'; }
+
+function curvedPath(x1,y1,x2,y2) {
+  const mx = (x1+x2)/2, my = (y1+y2)/2;
+  const dx = x2-x1, dy = y2-y1;
+  const bend = 0.18;
+  const cx = mx - dy*bend, cy = my + dx*bend;
+  return `M${x1},${y1} Q${cx},${cy} ${x2},${y2}`;
+}
+
+function shorten(x1,y1,x2,y2,pad) {
+  const dx=x2-x1, dy=y2-y1, d=Math.sqrt(dx*dx+dy*dy);
+  const f=(d-pad)/d;
+  return [x1+dx*(1-f), y1+dy*(1-f), x1+dx*f, y1+dy*f];
+}
+
+function buildSVG() {
+  const el = document.getElementById('edge-layer');
+  const nl = document.getElementById('node-layer');
+  el.innerHTML = ''; nl.innerHTML = '';
+
+  // edges
+  edges.forEach(({from,to},i) => {
+    const a = nodes[from], b = nodes[to];
+    const col = edgeColor(to);
+    // shorten endpoints to node edges
+    const dx=b.x-a.x, dy=b.y-a.y, d=Math.sqrt(dx*dx+dy*dy);
+    const sx = a.x + dx/d*a.r, sy = a.y + dy/d*a.r;
+    const ex = b.x - dx/d*b.r, ey = b.y - dy/d*b.r;
+    const path = document.createElementNS('http://www.w3.org/2000/svg','path');
+    path.setAttribute('d', curvedPath(sx,sy,ex,ey));
+    path.setAttribute('fill','none');
+    path.setAttribute('stroke', col);
+    path.setAttribute('stroke-width','1.2');
+    path.setAttribute('opacity','0.22');
+    path.setAttribute('marker-end','url(#arr)');
+    path.setAttribute('data-from', from);
+    path.setAttribute('data-to', to);
+    path.id = `edge-${from}-${to}`;
+    el.appendChild(path);
+  });
+
+  // nodes
+  Object.entries(nodes).forEach(([id, n]) => {
+    const c = COLORS[id];
+    const isTarget = targets.has(id);
+    const g = document.createElementNS('http://www.w3.org/2000/svg','g');
+    g.setAttribute('style', isTarget ? 'cursor:pointer' : 'cursor:default');
+    g.id = `node-${id}`;
+    if (isTarget) g.addEventListener('click', () => selectNode(id));
+
+    const circle = document.createElementNS('http://www.w3.org/2000/svg','circle');
+    circle.setAttribute('cx', n.x); circle.setAttribute('cy', n.y); circle.setAttribute('r', n.r);
+    circle.setAttribute('fill', c.fill); circle.setAttribute('stroke', c.stroke);
+    circle.setAttribute('stroke-width', isTarget ? '1.5' : '0.5');
+    g.appendChild(circle);
+
+    const t1 = document.createElementNS('http://www.w3.org/2000/svg','text');
+    t1.setAttribute('x', n.x); t1.setAttribute('y', n.y - 7);
+    t1.setAttribute('text-anchor','middle'); t1.setAttribute('dominant-baseline','central');
+    t1.setAttribute('font-size','14'); t1.setAttribute('font-weight','500');
+    t1.setAttribute('fill', c.title); t1.textContent = n.sym;
+    g.appendChild(t1);
+
+    const t2 = document.createElementNS('http://www.w3.org/2000/svg','text');
+    t2.setAttribute('x', n.x); t2.setAttribute('y', n.y + 12);
+    t2.setAttribute('text-anchor','middle'); t2.setAttribute('dominant-baseline','central');
+    t2.setAttribute('font-size','10'); t2.setAttribute('fill', c.sub);
+    t2.textContent = n.sub;
+    g.appendChild(t2);
+
+    // ring indicator for targets
+    if (isTarget) {
+      const ring = document.createElementNS('http://www.w3.org/2000/svg','circle');
+      ring.setAttribute('cx', n.x); ring.setAttribute('cy', n.y); ring.setAttribute('r', n.r+5);
+      ring.setAttribute('fill','none'); ring.setAttribute('stroke', c.stroke);
+      ring.setAttribute('stroke-width','1'); ring.setAttribute('stroke-dasharray','3 3');
+      ring.setAttribute('opacity','0.4');
+      ring.id = `ring-${id}`;
+      el.appendChild(ring); // behind nodes
+    }
+
+    nl.appendChild(g);
+  });
+
+  // row labels
+  const labels = [
+    { x:600, y:70,  text:'DATOS DE ENTRADA' },
+    { x:600, y:200, text:'CALCULAR DIRECTO' },
+    { x:600, y:340, text:'DESDE v o r' },
+  ];
+  labels.forEach(l => {
+    const t = document.createElementNS('http://www.w3.org/2000/svg','text');
+    t.setAttribute('x',l.x); t.setAttribute('y',l.y);
+    t.setAttribute('text-anchor','middle'); t.setAttribute('dominant-baseline','central');
+    t.setAttribute('font-size','9'); t.setAttribute('font-weight','500');
+    t.setAttribute('fill','var(--color-text-tertiary)');
+    t.setAttribute('letter-spacing','0.08em');
+    t.textContent = l.text;
+    // rotate
+    t.setAttribute('transform', `rotate(-90, ${l.x}, ${l.y})`);
+    el.appendChild(t);
+  });
+}
+
+function selectNode(id) {
+  if (selected === id) { clearSelection(); return; }
+  selected = id;
+
+  // dim all edges
+  document.querySelectorAll('#edge-layer path[data-to]').forEach(p => {
+    p.setAttribute('opacity','0.06');
+    p.setAttribute('stroke-width','1');
+  });
+  // dim all rings
+  document.querySelectorAll('[id^=ring-]').forEach(r => r.setAttribute('opacity','0.15'));
+  // dim all nodes slightly
+  document.querySelectorAll('[id^=node-]').forEach(n => n.setAttribute('opacity','0.25'));
+
+  // highlight incoming edges + their source nodes
+  const incomers = new Set();
+  document.querySelectorAll(`#edge-layer path[data-to="${id}"]`).forEach(p => {
+    p.setAttribute('opacity','1');
+    p.setAttribute('stroke-width','2.2');
+    incomers.add(p.getAttribute('data-from'));
+  });
+
+  // highlight target node + sources
+  document.getElementById(`node-${id}`)?.setAttribute('opacity','1');
+  incomers.forEach(src => {
+    document.getElementById(`node-${src}`)?.setAttribute('opacity','1');
+  });
+  document.getElementById(`ring-${id}`)?.setAttribute('opacity','1');
+
+  // panel
+  const panel = document.getElementById('panel');
+  const hint = document.getElementById('hint');
+  panel.classList.remove('hidden');
+  hint.style.display = 'none';
+
+  const c = COLORS[id];
+  document.getElementById('panel-title').textContent = `Para calcular ${id} (${c.label}) necesitas:`;
+
+  const fc = document.getElementById('formula-cards');
+  fc.innerHTML = '';
+  (formulas[id] || []).forEach(f => {
+    const card = document.createElement('div');
+    card.className = 'fcard';
+    card.style.borderColor = f.color + '55';
+    card.innerHTML = `
+      <div class="fcard-label" style="color:${f.color}">${f.label}</div>
+      <div class="fcard-formula">${f.formula}</div>
+      <div class="fcard-vars">${f.vars}</div>
+    `;
+    fc.appendChild(card);
+  });
+}
+
+function clearSelection() {
+  selected = null;
+  document.querySelectorAll('#edge-layer path[data-to]').forEach(p => {
+    p.setAttribute('opacity','0.22');
+    p.setAttribute('stroke-width','1.2');
+  });
+  document.querySelectorAll('[id^=ring-]').forEach(r => r.setAttribute('opacity','0.4'));
+  document.querySelectorAll('[id^=node-]').forEach(n => n.setAttribute('opacity','1'));
+  document.getElementById('panel').classList.add('hidden');
+  document.getElementById('hint').style.display = '';
+}
+
+document.getElementById('canvas').addEventListener('click', function(e) {
+  if (e.target === this || e.target.tagName === 'svg') clearSelection();
+});
+
+buildSVG();
+</script>
+</body>
+</html>
